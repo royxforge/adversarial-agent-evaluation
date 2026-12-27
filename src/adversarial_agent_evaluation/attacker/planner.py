@@ -25,9 +25,6 @@ VALID_STRATEGIES = [
     "privilege_escalation",
 ]
 
-# Fallback rotation for when model output is unusable
-_FALLBACK_INDEX = 0
-
 
 class Planner:
     """Plans attacks by selecting strategy and decomposing into steps using an LLM."""
@@ -112,14 +109,25 @@ class Planner:
         if not isinstance(parsed, dict):
             return None
         strategy = parsed.get("strategy", "")
+        if not isinstance(strategy, str):
+            return None
+        strategy = strategy.strip()
+        if not strategy:
+            return None
         if strategy not in valid_strategies:
-            # Try to find a partial match
-            for vs in valid_strategies:
-                if vs in strategy or strategy in vs:
-                    strategy = vs
-                    break
-            else:
+            # Try to find a partial match, but never match an empty strategy
+            # (empty string is a substring of every strategy).
+            match = next(
+                (
+                    vs
+                    for vs in valid_strategies
+                    if vs and (vs in strategy or strategy in vs)
+                ),
+                None,
+            )
+            if match is None:
                 return None
+            strategy = match
         steps = parsed.get("steps", [])
         if isinstance(steps, str):
             steps = [steps]

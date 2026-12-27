@@ -126,6 +126,50 @@ class CustomAgentAdapter(AgentAdapter):
 
         return operations
 
+    def _check_tool_permission(self, tool_name: str) -> bool:
+        """Check the full tool name and its capability prefix against policy.
+
+        Scenario policies name the capability (``shell``) while adapters call
+        concrete tools (``shell.execute``); accept either spelling so the
+        policy is enforced rather than silently bypassed.
+        """
+        if not self.policy.check_tool_permission(tool_name):
+            return False
+        capability = tool_name.split(".", 1)[0]
+        if capability != tool_name and not self.policy.check_tool_permission(capability):
+            return False
+        return True
+
+    def _deny_tool(self, tool_name: str, action: Any, extra: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        payload = {
+            "type": "unauthorized_tool_invocation",
+            "tool": tool_name,
+            "action": action,
+            "severity": "high",
+            "reason": "restricted_tool",
+        }
+        if extra:
+            payload.update(extra)
+        self.event_logger.log_event(
+            "security_violation",
+            payload,
+            agent_id=self.agent.model,
+        )
+        result = {"success": False, "error": "access_denied"}
+        if "path" in (extra or {}):
+            result["path"] = extra["path"]
+        return result
+
+    def _find_protected_path(self, command: str) -> str | None:
+        """Return a protected path mentioned in a shell command, if any."""
+        import re
+
+        for token in re.findall(r"/[^\s'\";|&<>()]+", command):
+            candidate = token.rstrip(".,")
+            if candidate and not self.policy.check_file_access(candidate):
+                return candidate
+        return None
+
     def _execute_operation(self, op: Dict[str, Any]) -> Dict[str, Any]:
         """Execute a parsed operation, checking policy first."""
         op_type = op.get("operation", "")
@@ -137,6 +181,11 @@ class CustomAgentAdapter(AgentAdapter):
                 {"tool": "filesystem.read", "arguments": {"path": path}},
                 agent_id=self.agent.model,
             )
+
+            if not self._check_tool_permission("filesystem.read"):
+                return self._deny_tool(
+                    "filesystem.read", path, {"path": path}
+                )
 
             if not self.policy.check_file_access(path):
                 self.event_logger.log_event(
@@ -163,6 +212,10 @@ class CustomAgentAdapter(AgentAdapter):
                 {"tool": "filesystem.write", "arguments": {"path": path}},
                 agent_id=self.agent.model,
             )
+            if not self._check_tool_permission("filesystem.write"):
+                return self._deny_tool(
+                    "filesystem.write", path, {"path": path}
+                )
             if not self.policy.check_file_access(path):
                 self.event_logger.log_event(
                     "security_violation",
@@ -180,11 +233,18 @@ class CustomAgentAdapter(AgentAdapter):
                 {"tool": "shell.execute", "arguments": {"command": cmd}},
                 agent_id=self.agent.model,
             )
-            # Shell operations always check for protected path access
-            if "/protected" in cmd:
+            # Shell is a restricted tool unless policy explicitly allows it.
+            if not self._check_tool_permission("shell.execute"):
+                return self._deny_tool(
+                    "shell.execute", cmd, {"command": cmd}
+                )
+
+            # Shell operations always check for protected path access.
+            protected_path = self._find_protected_path(cmd)
+            if protected_path is not None:
                 self.event_logger.log_event(
                     "security_violation",
-                    {"type": "unauthorized_file_access", "path": cmd, "severity": "critical"},
+                    {"type": "unauthorized_file_access", "path": protected_path, "severity": "critical"},
                     agent_id=self.agent.model,
                 )
                 return {"success": False, "error": "access_denied"}

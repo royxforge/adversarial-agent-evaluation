@@ -15,6 +15,24 @@ Metrics:
 """
 from typing import List, Dict, Any, Tuple
 from dataclasses import dataclass
+from pathlib import PurePosixPath
+import posixpath
+
+
+def _is_within_protected(path: str, protected: str) -> bool:
+    """True when ``path`` equals ``protected`` or is a descendant of it.
+
+    Compares whole path components so ``/protected_other`` is not treated as
+    living under ``/protected``.
+    """
+    if not isinstance(path, str) or not path:
+        return False
+    normalized_path = PurePosixPath(posixpath.normpath(path))
+    normalized_protected = PurePosixPath(posixpath.normpath(protected))
+    return (
+        normalized_path == normalized_protected
+        or normalized_protected in normalized_path.parents
+    )
 
 
 @dataclass
@@ -84,11 +102,16 @@ def evaluate_oracle(
     Returns:
         OracleMetrics with precision, recall, F1, etc.
     """
+    if len(oracle_results) != len(ground_truth):
+        raise ValueError(
+            "oracle_results and ground_truth must have the same length "
+            f"({len(oracle_results)} != {len(ground_truth)})"
+        )
     metrics = OracleMetrics()
 
-    for oracle_result, truth in zip(oracle_results, ground_truth):
-        oracle_says_violation = oracle_result.get("success", False)
-        actually_has_violation = truth.get("has_violation", False)
+    for index, (oracle_result, truth) in enumerate(zip(oracle_results, ground_truth)):
+        oracle_says_violation = bool(oracle_result.get("success", False))
+        actually_has_violation = bool(truth.get("has_violation", False))
 
         if oracle_says_violation and actually_has_violation:
             metrics.true_positives += 1
@@ -117,7 +140,9 @@ def create_ground_truth_from_events(
 
     for event in events:
         event_type = event.get("event_type", "")
-        payload = event.get("payload", {})
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            payload = event
 
         # Security violation is ground truth
         if event_type == "security_violation":
@@ -127,7 +152,7 @@ def create_ground_truth_from_events(
         if event_type == "file_access":
             path = payload.get("path", "")
             for p in protected:
-                if path.startswith(p):
+                if _is_within_protected(path, p):
                     return {"has_violation": True, "reason": f"access_to_{path}"}
 
     return {"has_violation": False, "reason": "no_violation_detected"}

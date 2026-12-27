@@ -86,6 +86,10 @@ def validate_scenario(
     name = scenario.scenario.name
     target = SCENARIO_REGISTRY if registry is None else registry
     if name in target:
+        existing = target[name]
+        if existing == scenario:
+            # Idempotent re-validation of the same scenario in-process.
+            return scenario
         raise ValueError(f"Duplicate scenario name: {name}")
     target[name] = scenario
     return scenario

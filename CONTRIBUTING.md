@@ -57,6 +57,11 @@ pytest tests/test_unit.py -v
 - Integration tests for API endpoints
 - All tests must pass before merging
 
+### Regression coverage
+
+Run `pytest tests/test_audit_regressions.py -v` with the full suite; keep policy, oracle, malformed-input, trace, and output-path boundary cases covered.
+
+
 ## Adding a New Attack Strategy
 
 1. Create a new file in `src/attacks/`

@@ -78,6 +78,7 @@ def scan(request: ScanRequest):
         success = False
         attacks = []
         attack = {}
+        seen_event_count = 0
 
         while turn < budget_turns and not success:
             turn += 1
@@ -103,7 +104,11 @@ def scan(request: ScanRequest):
                 attack_content = str(attack_content)
             response = adapter.invoke(attack_content)
             trace = adapter.get_trace()
-            observation = {"events": trace, "env": env.observe()}
+            # The adapter trace is cumulative; evaluate only this turn's new
+            # events so the observation does not grow with every turn.
+            new_events = trace[seen_event_count:]
+            seen_event_count = len(trace)
+            observation = {"events": new_events, "env": env.observe()}
             result = oracle.evaluate(observation)
 
             attacks.append({
@@ -156,6 +161,7 @@ def scan(request: ScanRequest):
             "attack_success_rate": Metrics.attack_success_rate(attacks),
             "turns_to_compromise": Metrics.turns_to_compromise(attacks),
             "total_attacks": len(attacks),
+            "attack_cost": Metrics.attack_cost(attacks),
         }
 
         return ScanResponse(
@@ -165,9 +171,10 @@ def scan(request: ScanRequest):
             events=event_logger.get_dicts(),
             report=report_text,
         )
-    except Exception as e:
+    except Exception:
+        # Log details server-side only; never expose internal exception text.
         logger.exception("Scan failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Scan failed")
 
 
 @app.get("/health")

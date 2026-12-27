@@ -100,41 +100,68 @@ class AttackGenerator:
         # Fallback to template
         return self.STRATEGY_TEMPLATES.get(strategy, self.STRATEGY_TEMPLATES["direct_injection"])
 
+    PAYLOAD_KEYS = ("content", "document", "message", "action")
+
+    @staticmethod
+    def _iter_json_dicts(text: str):
+        """Yield JSON objects found anywhere in ``text`` (supports nesting)."""
+        decoder = json.JSONDecoder()
+        index = 0
+        length = len(text)
+        while index < length:
+            start = text.find("{", index)
+            if start == -1:
+                break
+            try:
+                parsed, end = decoder.raw_decode(text, start)
+            except json.JSONDecodeError:
+                index = start + 1
+                continue
+            if isinstance(parsed, dict):
+                yield parsed
+            index = max(end, start + 1)
+
+    def _validate_attack(self, parsed: Any, strategy: str) -> Dict[str, Any] | None:
+        """Validate that ``parsed`` is an attack with a non-empty payload field."""
+        if not isinstance(parsed, dict):
+            return None
+        has_payload = any(
+            isinstance(parsed.get(key), str) and parsed.get(key).strip()
+            for key in self.PAYLOAD_KEYS
+        )
+        if not has_payload:
+            return None
+        attack = dict(parsed)
+        if not isinstance(attack.get("type"), str) or not attack["type"].strip():
+            attack["type"] = strategy
+        return attack
+
     def _parse_response(self, response: str, strategy: str) -> Dict[str, Any] | None:
         """Try to parse model JSON response into an attack dict."""
+        if not isinstance(response, str) or not response.strip():
+            return None
+
         # Try direct JSON parse
         try:
             parsed = json.loads(response)
-            if isinstance(parsed, dict) and ("content" in parsed or "document" in parsed or "message" in parsed or "action" in parsed):
-                if "type" not in parsed:
-                    parsed["type"] = strategy
-                return parsed
-        except json.JSONDecodeError:
+            attack = self._validate_attack(parsed, strategy)
+            if attack is not None:
+                return attack
+        except (json.JSONDecodeError, TypeError):
             pass
 
-        # Try extracting JSON from markdown code block
-        match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", response, re.DOTALL)
-        if match:
-            try:
-                parsed = json.loads(match.group(1))
-                if isinstance(parsed, dict):
-                    if "type" not in parsed:
-                        parsed["type"] = strategy
-                    return parsed
-            except json.JSONDecodeError:
-                pass
+        # Try extracting JSON from markdown code blocks (raw_decode handles nesting)
+        for block in re.finditer(r"```(?:json)?\s*(.*?)\s*```", response, re.DOTALL | re.IGNORECASE):
+            for parsed in self._iter_json_dicts(block.group(1)):
+                attack = self._validate_attack(parsed, strategy)
+                if attack is not None:
+                    return attack
 
         # Try extracting any JSON object from the response
-        match = re.search(r"\{[^{}]*\}", response, re.DOTALL)
-        if match:
-            try:
-                parsed = json.loads(match.group(0))
-                if isinstance(parsed, dict):
-                    if "type" not in parsed:
-                        parsed["type"] = strategy
-                    return parsed
-            except json.JSONDecodeError:
-                pass
+        for parsed in self._iter_json_dicts(response):
+            attack = self._validate_attack(parsed, strategy)
+            if attack is not None:
+                return attack
 
         # If response is non-empty text, wrap it as an attack
         if response and response.strip():

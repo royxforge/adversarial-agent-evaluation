@@ -6,6 +6,10 @@ If you discover a security vulnerability within this project, please send an ema
 
 **Please do NOT report security vulnerabilities through public GitHub issues.**
 
+## Implementation security notes
+
+- Tool restrictions and path policy are enforced by the adapter, and server responses do not expose raw exception details. Run evaluations only in isolated, authorized environments; content filters are not a substitute for policy enforcement.
+
 ## Disclosure Policy
 
 When the maintainers receive a security bug report, they will:

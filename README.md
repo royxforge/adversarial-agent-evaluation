@@ -46,6 +46,7 @@
 - [Docker](#docker)
 - [Development](#development)
 - [Related Work](#related-work)
+- [Reliability and Security](#reliability-and-security)
 - [Citation](#citation)
 - [License](#license)
 
@@ -398,7 +399,7 @@ adversarial-agent-evaluation/
 |   +-- rag/                 # 1 scenario
 |
 +-- benchmarks/              # ARS-Bench scenario list
-+-- tests/                   # 291 tests (unit + edge-case + integration)
++-- tests/                   # unit + regression + edge-case + integration tests
 +-- experiments/             # Reproducibility records
 +-- pyproject.toml
 +-- Makefile
@@ -706,6 +707,11 @@ make lint
 - [Production Drift Detection](https://github.com/royxforge/production-drift-detection) - Both systems replace expensive human judgement with continuous automated measurement: drift detection monitors model behavior in production, Adversarial Agent Evaluation monitors security boundaries at test time.
 
 ---
+
+## Reliability and Security
+
+- Restricted-tool policy checks and configured protected-path boundary checks are enforced by the adapter; scenario oracles now recognize configured tool/security violations.
+- The scan API evaluates only events produced on the current turn and returns a generic server error instead of exposing exception details.
 
 ## Citation
 
